@@ -1,0 +1,22 @@
+{
+  "name": "AI Engineering: сніпети",
+  "image": "mcr.microsoft.com/devcontainers/python:3-3.13-bookworm",
+  "postCreateCommand": "pipx install uv && uv sync --frozen",
+  "secrets": {
+    "OPENROUTER_API_KEY": {
+      "description": "Ваш ключ OpenRouter. Необов'язково: потрібен лише для прикладів, які викликають модель.",
+      "documentationUrl": "https://openrouter.ai/keys"
+    }
+  },
+  "customizations": {
+    "codespaces": {
+      "openFiles": ["README.md"]
+    },
+    "vscode": {
+      "extensions": ["ms-python.python", "ms-toolsai.jupyter"],
+      "settings": {
+        "python.defaultInterpreterPath": "${containerWorkspaceFolder}/.venv/bin/python"
+      }
+    }
+  }
+}
