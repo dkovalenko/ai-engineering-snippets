@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Зберіть словник токенів</title>
+<style>
+    :root {
+        --bg: #0d1117; --panel: #161b22; --border: rgba(255,255,255,.12);
+        --text: #e6edf3; --muted: #9aa4af; --accent: #7ee787;
+        --mono: ui-monospace, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    body { background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; padding: 16px; }
+    main { max-width: 860px; margin: 0 auto; display: grid; gap: 12px; }
+    h1 { font-size: 1.3rem; }
+    h2 { font-size: .95rem; margin-bottom: 8px; }
+    p { color: var(--muted); font-size: .95rem; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    label { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; font-size: .95rem; }
+    label input { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); }
+    label output { color: var(--accent); font-family: var(--mono); }
+    .controls { display: grid; gap: 14px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button { font: inherit; color: var(--text); background: #1f2630; border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+    button.primary { background: var(--accent); color: #0d1117; font-weight: 600; }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #next { color: var(--muted); font-size: .95rem; }
+    .words { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .word { display: flex; flex-wrap: wrap; gap: 2px; margin: 4px 0; font-family: var(--mono); }
+    .tok { padding: 1px 6px; border-radius: 4px; color: #0d1117; }
+    .c0 { background: #a5d6ff; } .c1 { background: #b7f0bd; } .c2 { background: #ffd8a8; } .c3 { background: #e2c5ff; }
+    .count { color: var(--muted); font-size: .9rem; font-weight: 400; }
+    #vocab { display: flex; flex-wrap: wrap; gap: 4px; font-family: var(--mono); font-size: .9rem; }
+    #vocab span { border: 1px solid var(--border); border-radius: 4px; padding: 0 6px; }
+    #vocab .uk { border-color: #a5d6ff; } #vocab .en { border-color: #ffd8a8; }
+    @media (max-width: 560px) { .words { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+    <header>
+        <h1>Зберіть словник токенів</h1>
+        <p>На старті словник знає лише літери. Щокроку алгоритм BPE знаходить пару сусідніх шматків, яка трапляється найчастіше, і додає її в словник як новий токен.</p>
+    </header>
+
+    <section class="controls">
+        <div class="row">
+            <button class="primary" id="step">Злити наступну пару</button>
+            <button id="reset">Спочатку</button>
+            <span id="next" aria-live="polite"></span>
+        </div>
+        <label>Скільки злиттів зроблено <output id="mergesOut"></output>
+            <input type="range" id="merges" min="0" max="40" value="0"></label>
+        <label>Частка української в навчальних текстах <output id="shareOut"></output>
+            <input type="range" id="share" min="5" max="50" step="5" value="5"></label>
+    </section>
+
+    <section>
+        <h2>Як тепер ріжуться слова</h2>
+        <div class="words">
+            <div><h2>Англійські <span class="count" id="enCount"></span></h2><div id="en"></div></div>
+            <div><h2>Українські <span class="count" id="ukCount"></span></h2><div id="uk"></div></div>
+        </div>
+    </section>
+
+    <section>
+        <h2>Нові токени у словнику <span class="count" id="vocabCount"></span></h2>
+        <div id="vocab"></div>
+    </section>
+
+    <p>Це навчальна модель на 16 словах. Справжній словник збирають так само, але на величезному корпусі й за десятки тисяч злиттів.</p>
+</main>
+<script>
+const EN = ['play', 'player', 'playing', 'replay', 'work', 'worker', 'working', 'rework'];
+const UK = ['люблю', 'любити', 'улюблений', 'улюблена', 'роблю', 'робити', 'зроблений', 'зроблена'];
+const MAX = 40;
+const $ = id => document.getElementById(id);
+
+// Вага слова = частка його мови в корпусі. Повертає список злиттів у порядку частоти.
+function train(ukShare) {
+    const corpus = [
+        ...EN.map(w => ({ parts: [...w], weight: 100 - ukShare })),
+        ...UK.map(w => ({ parts: [...w], weight: ukShare })),
+    ];
+    const merges = [];
+    while (merges.length < MAX) {
+        const freq = new Map();
+        for (const { parts, weight } of corpus)
+            for (let i = 0; i + 1 < parts.length; i++) {
+                const key = parts[i] + ' ' + parts[i + 1];
+                freq.set(key, (freq.get(key) || 0) + weight);
+            }
+        if (!freq.size) break;
+        const [key] = [...freq].reduce((best, cur) => (cur[1] > best[1] ? cur : best));
+        const pair = key.split(' ');
+        merges.push(pair);
+        for (const item of corpus) item.parts = merge(item.parts, pair);
+    }
+    return merges;
+}
+
+function merge(parts, [a, b]) {
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+        if (parts[i] === a && parts[i + 1] === b) { out.push(a + b); i++; }
+        else out.push(parts[i]);
+    }
+    return out;
+}
+
+function renderWords(id, words, merges) {
+    let total = 0;
+    $(id).replaceChildren(...words.map(word => {
+        const parts = merges.reduce(merge, [...word]);
+        total += parts.length;
+        const row = document.createElement('div');
+        row.className = 'word';
+        row.append(...parts.map((part, i) => {
+            const chip = document.createElement('span');
+            chip.className = 'tok c' + (i % 4);
+            chip.textContent = part;
+            return chip;
+        }));
+        return row;
+    }));
+    $(id + 'Count').textContent = `${total} токенів на ${words.length} слів`;
+}
+
+function render() {
+    const share = +$('share').value;
+    const all = train(share);
+    $('merges').max = all.length;
+    const n = +$('merges').value;
+    const merges = all.slice(0, n);
+    $('mergesOut').textContent = n;
+    $('shareOut').textContent = share + '%';
+    $('step').disabled = n >= all.length;
+    $('next').textContent = n < all.length
+        ? `Найчастіша пара зараз: ${all[n][0]} + ${all[n][1]}`
+        : 'Усі пари злито';
+    renderWords('en', EN, merges);
+    renderWords('uk', UK, merges);
+    const isUk = pair => /[а-яіїєґ]/i.test(pair[0]);
+    const uk = merges.filter(isUk).length;
+    $('vocabCount').textContent = `англійських ${n - uk}, українських ${uk}`;
+    $('vocab').replaceChildren(...merges.map(pair => {
+        const item = document.createElement('span');
+        item.className = isUk(pair) ? 'uk' : 'en';
+        item.textContent = pair.join('');
+        return item;
+    }));
+}
+
+$('step').onclick = () => { $('merges').value = +$('merges').value + 1; render(); };
+$('reset').onclick = () => { $('merges').value = 0; render(); };
+$('merges').oninput = $('share').oninput = render;
+render();
+</script>
+</body>
+</html>
